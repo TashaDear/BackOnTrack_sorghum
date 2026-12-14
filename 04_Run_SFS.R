@@ -65,8 +65,9 @@ max_S_b                  = 100
 for(current_range in names(input)) {
 print(paste0("category: ", current_range))
 
-sfs_neutral              = fd$Spectrum(as.integer(as.vector(unlist(input[[current_range]][["neu"]]))))    
-sfs_selected             = fd$Spectrum(as.integer(as.vector(unlist(input[[current_range]][["sel"]]))))
+#Project the full-sample spectra to n = 20 (hypergeometric sampling of 20 haplotypes)
+sfs_neutral              = fd$Spectrum(as.numeric(unlist(input[[current_range]][["neu"]])))$subsample(20L)
+sfs_selected             = fd$Spectrum(as.numeric(unlist(input[[current_range]][["sel"]])))$subsample(20L)
   
 Marginal                 = BaseInference(sfs_neut = sfs_neutral,
                                          sfs_sel  = sfs_selected,

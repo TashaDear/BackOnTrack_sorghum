@@ -66,8 +66,8 @@ bcftools annotate \
 #index
 tabix -p vcf -f "${PATH_MSA_out}MSA_CDS_outgroups_trimmed_no_indels_v1.vcf.gz"
 
-#5) Find intersection of sites between MSA and SAP
-bcftools isec -O z -p "${PATH_MSA_out}intersected_temp_part1" \
+#5) Find intersection of sites between MSA and SAP (by position, so sites where both outgroups carry REF are kept)
+bcftools isec -c all -O z -p "${PATH_MSA_out}intersected_temp_part1" \
 "${PATH_MSA_out}MSA_CDS_outgroups_trimmed_no_indels_v1.vcf.gz" \
 "${PATH_SAP_out}SAP.imputed_upd_CDS.vcf.gz"
 

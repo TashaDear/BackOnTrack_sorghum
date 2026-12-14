@@ -81,7 +81,8 @@ Validation             = rbind(vl("validation_genetic_cluster", "qgg"), vl("vali
 
 Validation_MM4LMM      = vl("validation_genetic_cluster", "MM4LMM") %>% prepare_df()
 
-SFS_DFE_marginal       = sf("SFS_marginal_v1_filtered")
+#Main DFE from unfiltered spectra: AA_info >= 0.8 keeps only sites whose major allele is ancestral, emptying the high-frequency half of the SFS
+SFS_DFE_marginal       = sf("SFS_marginal_v1_unfiltered")
 
 intervals_df           = Mean_partition %>% distinct(q_interval, esm_interval) %>% as.data.frame()
 

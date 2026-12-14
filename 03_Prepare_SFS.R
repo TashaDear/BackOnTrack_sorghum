@@ -143,17 +143,15 @@ Geno_DA = list(filtered_v1   = recode_genotypes(CDS_AA_snps_v1, Geno, filter_AA 
 
 prepare_sfs             = function(Geno_DA, CDS_AA_snps) {
   
-Allele_freq             = Geno_DA %>% colSums() %>%
+#Derived allele count with one haplotype per line: the lines are inbred, so both copies are (nearly) identical
+Allele_freq             = round(colSums(Geno_DA) / 2) %>%
                           tibble::enframe(name = "CHROM_POS", value = "Derived_count") %>%
-                          dplyr::mutate(AF = Derived_count / (2 * nrow(Geno_DA))) %>%
+                          dplyr::mutate(AF = Derived_count / nrow(Geno_DA)) %>%
                           dplyr::left_join(CDS_AA_snps, by = "CHROM_POS") %>%
                           dplyr::mutate(esm_score_polarized = dplyr::if_else(ALT == AA, -esm_score, esm_score))
   
 SFS_input               = Allele_freq %>%
-                          dplyr::filter(!is.na(AA)) %>%
-                          dplyr::mutate(AF_bin = cut(AF, breaks = seq(0, 1, by = 0.05), 
-                                        labels = sprintf("%.2f - %.2f",
-                                        head(seq(0, 1, by = 0.05), -1), tail(seq(0, 1, by = 0.05), -1)), include.lowest = TRUE))
+                          dplyr::filter(!is.na(AA))
   
 sites_4fold             = SFS_input %>% dplyr::filter(Degeneracy == "4")
   
@@ -162,17 +160,26 @@ sites_0fold             = SFS_input %>% dplyr::filter(!is.na(esm_score), Degener
 quantiles_vec           = quantile(sites_0fold$esm_score_polarized, probs = seq(0, 1, by = 0.1), na.rm = TRUE)
   
 names(quantiles_vec)    = seq(0, 1, by = 0.1)
+
+esm_labels              = paste0("[", head(round(quantiles_vec, 1), -1), ", ", tail(round(quantiles_vec, 1), -1),")")
   
 SFS_input               = sites_0fold %>%
-                          dplyr::mutate(esm_range = cut(esm_score_polarized, breaks = quantiles_vec,
-                                        labels = paste0("[", head(round(quantiles_vec, 1), -1), ", ", tail(round(quantiles_vec, 1), -1),")"),
+                          dplyr::mutate(esm_range = cut(esm_score_polarized, breaks = quantiles_vec, labels = esm_labels,
                                         include.lowest = TRUE, right = FALSE)) %>% split(.$esm_range)
   
 fullrange               = paste0("[", round(quantiles_vec[1], 1), ", ", round(quantiles_vec[11], 1), "]")
   
 SFS_input[[fullrange]]  = sites_0fold %>% dplyr::mutate(esm_range = fullrange)
 
-out                     = list("neu" = sites_4fold, "sel" = SFS_input)
+#Assign monomorphic 0-fold sites to ESM bins with the same quantile edges as the SNPs, so no site falls between bins
+mono_range              = cut(Monomorphic_sites_dist$esm_score, breaks = quantiles_vec, labels = esm_labels,
+                              include.lowest = TRUE, right = FALSE)
+
+mono_counts             = c(table(mono_range))
+
+mono_counts[fullrange]  = sum(mono_counts)
+
+out                     = list("neu" = sites_4fold, "sel" = SFS_input, "mono" = mono_counts)
   
 out }
 
@@ -186,65 +193,41 @@ SFS                     = list(filtered_v1   = prepare_sfs(Geno_DA$filtered_v1, 
 #F) Make SFS stratefied on evolutionary scores
 #############################################################  
 
-prepare_SFS             = function(data_subset, SFS_input, Target_site, filter = TRUE) {
+prepare_SFS             = function(SFS_input, Target_site, n_lines) {
   
 SFS_list                = list()
 
-  if (filter) {
-    
-  data_subset           = data_subset %>% dplyr::filter(AA_info >= 0.8)
-  
-  } else {
-  
-  data_subset           = data_subset
-  
-  }
-  
-  data_subset           = data_subset %>% 
-                          dplyr::mutate(esm_score_polarized = dplyr::if_else(ALT == AA, -esm_score, esm_score)) %>%
-                          dplyr::filter(!is.na(esm_score))
-  
+total_monomorphic_sites = SFS_input[["mono"]][[length(SFS_input[["mono"]])]]
 
-sites_filtered          = Monomorphic_sites_dist %>%
-                          dplyr::filter(esm_score >= min(data_subset$esm_score_polarized),
-                                        esm_score <= max(data_subset$esm_score_polarized))
-                          
-total_monomorphic_sites = length(unique(sites_filtered$CHROM_POS))
+#Neutral target: all 4-fold sites, the same in every bin, as the neutral SFS is the full 4-fold SFS in every bin
+Target_site_count_neu   = Target_site[["Ratio"]] * Target_site[["site_count"]]
   
   for (current_range in names(SFS_input[["sel"]])) {
     
-    monomorphic_sites         = sites_filtered %>% 
-                                dplyr::filter(esm_score >= min(SFS_input[["sel"]][[current_range]]$esm_score_polarized),
-                                              esm_score <  max(SFS_input[["sel"]][[current_range]]$esm_score_polarized)) %>%
-                                dplyr::pull(CHROM_POS) %>% length()
+    monomorphic_sites         = SFS_input[["mono"]][[current_range]]
     
     Target_site_count_sel_upd = (monomorphic_sites / total_monomorphic_sites) * Target_site[["site_count"]]
     
-    Target_site_count_neu_upd = Target_site[["Ratio"]] * Target_site_count_sel_upd
-    
+    #SFS entry k = number of SNPs with k derived alleles among the n_lines haplotypes (projected to n = 20 in 04_Run_SFS.R)
     SFS_sel                   = SFS_input[["sel"]][[current_range]] %>% dplyr::filter(Degeneracy == "0") %>%
-                                group_by(AF_bin) %>% 
-                                summarise(Count = n(), .groups = 'drop') %>% 
-                                complete(AF_bin, fill = list(Count = 0)) %>% 
-                                arrange(AF_bin) %>% pull(Count) 
+                                dplyr::pull(Derived_count) %>% tabulate(nbins = n_lines - 1)
     
     SFS_neu                   = SFS_input[["neu"]] %>% dplyr::filter(Degeneracy == "4") %>% 
-                                group_by(AF_bin) %>% 
-                                summarise(Count = n(), .groups = 'drop') %>% 
-                                complete(AF_bin, fill = list(Count = 0)) %>% 
-                                arrange(AF_bin) %>% pull(Count) 
+                                dplyr::pull(Derived_count) %>% tabulate(nbins = n_lines - 1)
     
     SFS_list[[current_range]][["sel"]] = c(round(Target_site_count_sel_upd), SFS_sel, 0)
     
-    SFS_list[[current_range]][["neu"]] = c(round(Target_site_count_neu_upd), SFS_neu, 0) }
+    SFS_list[[current_range]][["neu"]] = c(round(Target_site_count_neu), SFS_neu, 0) }
   
     SFS_list  }
 
 #Run function
-SFS_upd_list            = list(filtered_v1   = prepare_SFS(CDS_AA_snps_v1,  SFS$filtered_v1,   target_v1, filter = TRUE),
-                               filtered_v2   = prepare_SFS(CDS_AA_snps_v2,  SFS$filtered_v2,   target_v2, filter = TRUE),
-                               unfiltered_v1 = prepare_SFS(CDS_AA_snps_v1,  SFS$unfiltered_v1, target_v1, filter = FALSE),
-                               unfiltered_v2 = prepare_SFS(CDS_AA_snps_v2,  SFS$unfiltered_v2, target_v2, filter = FALSE))
+n_lines                 = nrow(Geno_DA$unfiltered_v1)
+
+SFS_upd_list            = list(filtered_v1   = prepare_SFS(SFS$filtered_v1,   target_v1, n_lines),
+                               filtered_v2   = prepare_SFS(SFS$filtered_v2,   target_v2, n_lines),
+                               unfiltered_v1 = prepare_SFS(SFS$unfiltered_v1, target_v1, n_lines),
+                               unfiltered_v2 = prepare_SFS(SFS$unfiltered_v2, target_v2, n_lines))
 
 saveRDS(SFS_upd_list, paste0(path_input, "SFS_input_", submission, ".rds"))
 
